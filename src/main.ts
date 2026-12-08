@@ -387,34 +387,38 @@ const riseEase = (t: number) => 1 - (1 - t) * (1 - t); // decelerating on the wa
  * little sideways drift and spin, lands on a corner, bounces once, rocks flat and
  * settles, and the stack beneath gives slightly under the impact.
  */
-async function fallIn(col: Column, node: GiftNode, delay = 0, onLand?: () => void) {
+async function fallIn(col: Column, node: GiftNode, delay = 0, onLand?: () => void, reach = 320) {
   const i = col.gifts.indexOf(node);
   const k = col.k;
-  const fall = PLINTH_TOP + node.y * k + 150; // stage px, starting just above the screen
-  const t = Math.sqrt((2 * fall) / GRAVITY);
   const side = i % 2 ? 1 : -1;
-  const startY = -fall / k;
-  const startX = (-side * 70) / k;
-  const spin = side * 16;
-  node.body.style.transform = `translateX(${startX}px) translateY(${startY}px) rotate(${spin}deg)`;
-  // presents waiting their turn stay invisible, then fade in as they start to fall
+  // A toss on a real parabola (stage px): it appears off to one side, rises to an
+  // apex near the top of the screen, then falls under gravity onto its place.
+  const land = PLINTH_TOP + node.y * k; // stage y of the landing spot
+  const apex = 70;
+  const tUp = 0.3;
+  const tDown = Math.sqrt((2 * Math.max(80, land - apex)) / GRAVITY);
+  const t = tUp + tDown;
+  const N = 32;
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let n = 0; n <= N; n++) {
+    const tt = (n / N) * t;
+    xs.push((-side * reach * (1 - tt / t)) / k);
+    ys.push((apex + 0.5 * GRAVITY * (tt - tUp) ** 2 - land) / k);
+  }
+  const spin = -side * 22;
+  const landTilt = side * 5;
+  node.body.style.transform = `translateX(${xs[0]}px) translateY(${ys[0]}px) rotate(${spin}deg) scale(1.14)`;
+  // presents waiting their turn stay invisible, then fade in as they are tossed
   node.body.style.opacity = "0";
   node.shadow.style.opacity = "0";
-  animate(node.body, { opacity: [0, 1] }, { delay, duration: Math.min(0.4, t * 0.4), ease: "easeOut" });
+  animate(node.body, { opacity: [0, 1] }, { delay, duration: 0.25, ease: "easeOut" });
 
-  // the shadow gathers and darkens as the present gets close
-  animate(node.shadow, { opacity: [0, 0.95], scale: [2, 1] }, { delay, duration: t, ease: fallEase });
-  const landTilt = side * 5;
-  // per-value transitions replace the shared options in Motion, so each carries its own timing
-  await animate(
-    node.body,
-    { x: [startX, 0], y: [startY, 0], rotate: [spin, landTilt] },
-    {
-      y: { delay, duration: t, ease: fallEase },
-      x: { delay, duration: t, ease: "linear" },
-      rotate: { delay, duration: t, ease: "linear" },
-    },
-  );
+  // the shadow gathers and darkens as the present comes down
+  animate(node.shadow, { opacity: [0, 0.95], scale: [2.2, 1] }, { delay: delay + tUp, duration: tDown, ease: fallEase });
+  animate(node.body, { rotate: [spin, landTilt] }, { delay, duration: t, ease: [0.2, 0.6, 0.35, 1] });
+  animate(node.body, { scale: [1.14, 1] }, { delay, duration: t, ease: "easeInOut" });
+  await animate(node.body, { x: xs, y: ys }, { delay, duration: t, ease: "linear" });
 
   // impact
   onLand?.();

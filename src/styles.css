@@ -61,12 +61,6 @@ body {
 }
 
 /* ---------------------------------------------------------------- header */
-/* header text sits in front of falling gifts */
-.masthead,
-.total {
-  z-index: 2;
-}
-
 .masthead {
   position: absolute;
   left: 120px;
