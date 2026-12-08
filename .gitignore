@@ -1,0 +1,6 @@
+node_modules
+dist
+art/renders
+test-results
+screenshots
+.DS_Store
