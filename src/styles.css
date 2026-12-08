@@ -204,26 +204,15 @@ body {
 }
 
 /* ---------------------------------------------------------------- effects */
-.confetti,
-.spark {
+.confetti {
   position: absolute;
   left: 0;
   top: 0;
   pointer-events: none;
-}
-
-.confetti {
   z-index: 3;
   width: 14px;
   height: 22px;
   border-radius: 2px;
-}
-
-.spark {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #fff6dc 0%, #e2c27c 45%, rgba(226, 194, 124, 0) 70%);
 }
 
 .snow {
