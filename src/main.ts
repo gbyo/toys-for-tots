@@ -351,8 +351,8 @@ function entrance(): Promise<unknown> {
   animate(".plinth", { opacity: [0, 1], y: [14, 0] }, { duration: 0.7, delay: stagger(0.06, { startDelay: 0.1 }), ease: [0.2, 0.7, 0.2, 1] });
   animate(".label", { opacity: [0, 1] }, { duration: 0.6, delay: 0.15 });
   // the stacks build up present by present, bottom layer first, left to right
-  const ordered = [...board.children].map((c) => KEYS.find((g) => columns[g].el === c)!);
-  const falls = ordered.flatMap((g, ci) => columns[g].gifts.map((node, i) => fallIn(columns[g], node, 0.45 + i * 0.62 + ci * 0.14)));
+  const ordered = [...KEYS].sort((a, b) => slots.get(columns[a])! - slots.get(columns[b])!);
+  const falls = ordered.flatMap((g, ci) => columns[g].gifts.map((node, i) => fallIn(columns[g], node, 0.45 + i * 0.84 + ci * 0.11)));
   return Promise.all(falls);
 }
 
@@ -364,81 +364,45 @@ function pop(target: HTMLElement, amount = 1.1) {
   return animate(target, { scale: [1, amount, 1] }, { duration: 0.55, ease: "easeOut" });
 }
 
-function sparks(col: Column, node: GiftNode) {
-  const fw = parseFloat(node.shadow.style.width);
-  for (let i = 0; i < 8; i++) {
-    const s = el("spark");
-    const side = i % 2 ? 1 : -1;
-    s.style.left = `${node.dx + side * fw * 0.32 - 5}px`;
-    s.style.top = `${node.y - 5}px`;
-    col.squash.append(s);
-    const dx = side * (30 + Math.random() * 60);
-    const dy = -(10 + Math.random() * 46);
-    animate(s, { x: [0, dx], y: [0, dy, dy + 18], opacity: [1, 1, 0], scale: [0.6, 1.2, 0.4] }, { duration: 0.75, ease: "easeOut" }).then(() => s.remove());
-  }
-}
-
-const GRAVITY = 1450; // stage px/s² — sets how long a present takes to fall
+const GRAVITY = 1450; // stage px/s²
 const fallEase = (t: number) => t * t; // constant acceleration
-const riseEase = (t: number) => 1 - (1 - t) * (1 - t); // decelerating on the way up
+const riseEase = (t: number) => 1 - (1 - t) * (1 - t);
 
 /**
- * A present falls onto its place in the stack: it accelerates under gravity with a
- * little sideways drift and spin, lands on a corner, bounces once, rocks flat and
- * settles, and the stack beneath gives slightly under the impact.
+ * Gifts drop almost straight down, with a little drift and a single soft
+ * rebound. Keep their size constant so the boxes feel solid, not rubbery.
  */
-async function fallIn(col: Column, node: GiftNode, delay = 0, onLand?: () => void, reach = 320) {
+async function fallIn(col: Column, node: GiftNode, delay = 0, onLand?: () => void) {
   const i = col.gifts.indexOf(node);
   const k = col.k;
   const side = i % 2 ? 1 : -1;
-  // A toss on a real parabola (stage px): it appears off to one side, rises to an
-  // apex near the top of the screen, then falls under gravity onto its place.
-  const land = PLINTH_TOP + node.y * k; // stage y of the landing spot
-  const apex = 70;
-  const tUp = 0.3;
-  const tDown = Math.sqrt((2 * Math.max(80, land - apex)) / GRAVITY);
-  const t = tUp + tDown;
-  const N = 32;
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (let n = 0; n <= N; n++) {
-    const tt = (n / N) * t;
-    xs.push((-side * reach * (1 - tt / t)) / k);
-    ys.push((apex + 0.5 * GRAVITY * (tt - tUp) ** 2 - land) / k);
-  }
-  const spin = -side * 22;
-  const landTilt = side * 5;
-  node.body.style.transform = `translateX(${xs[0]}px) translateY(${ys[0]}px) rotate(${spin}deg) scale(1.14)`;
-  // presents waiting their turn stay invisible, then fade in as they are tossed
+  const distance = 250; // stage px above the landing point
+  const drift = side * 12 / k;
+  const tilt = side * 3;
+  const landTilt = -side * 1.2;
+  const duration = Math.sqrt(2 * distance / GRAVITY);
+
+  node.body.style.transform = `translateX(${drift}px) translateY(${-distance / k}px) rotate(${tilt}deg)`;
+  // Waiting presents stay invisible until it is their turn to drop.
   node.body.style.opacity = "0";
   node.shadow.style.opacity = "0";
-  animate(node.body, { opacity: [0, 1] }, { delay, duration: 0.25, ease: "easeOut" });
+  if (delay > 0) await sleep(delay * 1000);
+  animate(node.body, { opacity: [0, 1] }, { duration: 0.12, ease: "easeOut" });
+  animate(node.shadow, { opacity: [0, 1], scale: [1.5, 1] }, { duration, ease: fallEase });
+  await animate(node.body, {
+    x: [drift, 0],
+    y: [-distance / k, 0],
+    rotate: [tilt, landTilt],
+  }, { duration, ease: fallEase });
 
-  // the shadow gathers and darkens as the present comes down
-  animate(node.shadow, { opacity: [0, 0.95], scale: [2.2, 1] }, { delay: delay + tUp, duration: tDown, ease: fallEase });
-  animate(node.body, { rotate: [spin, landTilt] }, { delay, duration: t, ease: [0.2, 0.6, 0.35, 1] });
-  animate(node.body, { scale: [1.14, 1] }, { delay, duration: t, ease: "easeInOut" });
-  await animate(node.body, { x: xs, y: ys }, { delay, duration: t, ease: "linear" });
-
-  // impact
   onLand?.();
-  animate(col.squash, { scaleY: [1, 0.978, 1.004, 1] }, { duration: 0.5, ease: "easeOut" });
-  col.gifts.slice(0, i).forEach((g, j) => {
-    const push = side * (2.5 - (i - 1 - j) * 0.6);
-    if (Math.abs(push) > 0.3) animate(g.body, { x: [0, push, -push * 0.3, 0] }, { duration: 0.6, delay: (i - 1 - j) * 0.04, ease: "easeOut" });
-  });
-  animate(node.body, { scaleY: [1, 0.93, 1.02, 1], scaleX: [1, 1.035, 0.995, 1] }, { duration: 0.32, ease: "easeOut" });
-  animate(node.body, { rotate: [landTilt, -side * 2.4, side * 1, -side * 0.35, 0] }, { duration: 1.0, ease: "easeInOut" });
-  // one small bounce (cardboard barely rebounds), then a tiny second tap
-  const h1 = 20 / k;
-  const t1 = 2 * Math.sqrt((2 * 20) / GRAVITY);
-  const t2 = t1 * 0.45;
-  const total = t1 + t2;
-  await animate(
-    node.body,
-    { y: [0, -h1, 0, -h1 * 0.2, 0] },
-    { duration: total, times: [0, t1 / 2 / total, t1 / total, (t1 + t2 / 2) / total, 1], ease: [riseEase, fallEase, riseEase, fallEase] },
-  );
+  animate(col.squash, { scaleY: [1, 0.994, 1] }, { duration: 0.22, ease: "easeOut" });
+  const bounce = 8; // small rebound, scaled to stay consistent across stacks
+  const reboundTime = 2 * Math.sqrt(2 * bounce / GRAVITY);
+  await animate(node.body, {
+    y: [0, -bounce / k, 0],
+    rotate: [landTilt, side * 0.6, 0],
+  }, { duration: reboundTime, times: [0, 0.5, 1], ease: [riseEase, fallEase] });
 }
 
 /** A new present for a donation: it drops onto the top of the stack. */
@@ -449,19 +413,17 @@ async function drop(col: Column, onLand?: () => void) {
   if (below) setVariant(below, "bow"); // keep its bow until the new one lands
   await fallIn(col, node, 0, () => {
     if (below) setVariant(below, "flat");
-    sparks(col, node);
     onLand?.();
   });
-  await sleep(650);
+  await sleep(180);
 }
 
 /** A donation too small for a whole new present: the top present settles a little deeper. */
 async function hop(col: Column) {
   const top = col.gifts[col.gifts.length - 1];
   if (!top) return;
-  await animate(top.body, { y: [0, -34, 0], rotate: [0, -3, 0] }, { y: { duration: 0.62, ease: [riseEase, fallEase] }, rotate: { duration: 0.62, ease: "easeInOut" } });
-  animate(col.squash, { scaleY: [1, 0.985, 1] }, { duration: 0.4 });
-  await animate(top.body, { scaleY: [1, 0.95, 1.01, 1], scaleX: [1, 1.025, 0.997, 1] }, { duration: 0.34, ease: "easeOut" });
+  await animate(top.body, { y: [0, -7 / col.k, 0] }, { duration: 0.28, ease: [riseEase, fallEase] });
+  await animate(col.squash, { scaleY: [1, 0.994, 1] }, { duration: 0.22, ease: "easeOut" });
 }
 
 async function lift(col: Column) {
@@ -554,7 +516,7 @@ async function animateTo(prev: Totals, next: Totals) {
     const onLand = () => {
       if (landed) return;
       landed = true;
-      const duration = clamp(drops * 1.9, 1.0, 6);
+      const duration = clamp(drops * 1.1, 1.0, 6);
       tweenNumber(col.count, from, next[g], duration);
       pop(col.count);
       startTotal(Math.max(duration, 1.4));
