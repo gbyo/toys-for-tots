@@ -345,19 +345,15 @@ const sum = (t: Totals) => KEYS.reduce((s, k) => s + t[k], 0);
 
 // ------------------------------------------------------------ animation
 
-function entrance() {
+function entrance(): Promise<unknown> {
   animate(stage, { opacity: [0, 1] }, { duration: 0.45 });
   animate(".masthead > *, .total > *", { opacity: [0, 1], y: [22, 0] }, { duration: 0.8, delay: stagger(0.07), ease: [0.2, 0.7, 0.2, 1] });
   animate(".plinth", { opacity: [0, 1], y: [14, 0] }, { duration: 0.7, delay: stagger(0.06, { startDelay: 0.1 }), ease: [0.2, 0.7, 0.2, 1] });
   animate(".label", { opacity: [0, 1] }, { duration: 0.6, delay: 0.15 });
+  // the stacks build up present by present, bottom layer first, left to right
   const ordered = [...board.children].map((c) => KEYS.find((g) => columns[g].el === c)!);
-  ordered.forEach((g, ci) => {
-    columns[g].gifts.forEach((node, i) => {
-      const delay = 0.3 + ci * 0.07 + i * 0.09;
-      animate(node.body, { y: [-46 - i * 10, 0], opacity: [0, 1] }, { delay, type: "spring", stiffness: 260, damping: 17, mass: 0.9 });
-      animate(node.shadow, { opacity: [0, 1], scale: [0.7, 1] }, { delay, duration: 0.45, ease: "easeOut" });
-    });
-  });
+  const falls = ordered.flatMap((g, ci) => columns[g].gifts.map((node, i) => fallIn(columns[g], node, 0.45 + i * 0.62 + ci * 0.14)));
+  return Promise.all(falls);
 }
 
 function tweenNumber(target: HTMLElement, from: number, to: number, duration: number) {
@@ -382,34 +378,86 @@ function sparks(col: Column, node: GiftNode) {
   }
 }
 
-async function drop(col: Column) {
-  // start above the stage, whatever the stack's current scale
-  const i = col.gifts.length;
-  const yAnchor = -col.seq.slice(0, i).reduce((s, g) => s + rise(g), 0);
-  const startY = (-260 - PLINTH_TOP) / col.k - yAnchor;
-  const node = addGift(col, startY);
-  const tilt = (i % 2 ? 1 : -1) * 5;
-  const below = col.gifts[i - 1];
-  if (below) setVariant(below, "bow"); // keep its bow until the new one lands
-  const fall = { duration: 0.72, ease: [0.4, 0, 0.9, 0.55] as const };
-  animate(node.shadow, { opacity: [0, 1], scale: [0.3, 1] }, { duration: 0.72, ease: [0.6, 0, 1, 1] });
-  await animate(node.body, { y: [startY, 0], rotate: [tilt, 0] }, fall);
-  if (below) setVariant(below, "flat");
-  sparks(col, node);
-  animate(col.squash, { scaleY: [1, 0.972, 1.006, 1] }, { duration: 0.42, ease: "easeOut" });
+const GRAVITY = 1450; // stage px/s² — sets how long a present takes to fall
+const fallEase = (t: number) => t * t; // constant acceleration
+const riseEase = (t: number) => 1 - (1 - t) * (1 - t); // decelerating on the way up
+
+/**
+ * A present falls onto its place in the stack: it accelerates under gravity with a
+ * little sideways drift and spin, lands on a corner, bounces once, rocks flat and
+ * settles, and the stack beneath gives slightly under the impact.
+ */
+async function fallIn(col: Column, node: GiftNode, delay = 0, onLand?: () => void) {
+  const i = col.gifts.indexOf(node);
+  const k = col.k;
+  const fall = PLINTH_TOP + node.y * k + 150; // stage px, starting just above the screen
+  const t = Math.sqrt((2 * fall) / GRAVITY);
+  const side = i % 2 ? 1 : -1;
+  const startY = -fall / k;
+  const startX = (-side * 70) / k;
+  const spin = side * 16;
+  node.body.style.transform = `translateX(${startX}px) translateY(${startY}px) rotate(${spin}deg)`;
+  // presents waiting their turn stay invisible, then fade in as they start to fall
+  node.body.style.opacity = "0";
+  node.shadow.style.opacity = "0";
+  animate(node.body, { opacity: [0, 1] }, { delay, duration: Math.min(0.4, t * 0.4), ease: "easeOut" });
+
+  // the shadow gathers and darkens as the present gets close
+  animate(node.shadow, { opacity: [0, 0.95], scale: [2, 1] }, { delay, duration: t, ease: fallEase });
+  const landTilt = side * 5;
+  // per-value transitions replace the shared options in Motion, so each carries its own timing
   await animate(
     node.body,
-    { scaleY: [1, 0.86, 1.05, 0.99, 1], scaleX: [1, 1.09, 0.97, 1.01, 1], y: [0, 0, -14, 0, 0] },
-    { duration: 0.62, times: [0, 0.16, 0.45, 0.78, 1], ease: "easeOut" },
+    { x: [startX, 0], y: [startY, 0], rotate: [spin, landTilt] },
+    {
+      y: { delay, duration: t, ease: fallEase },
+      x: { delay, duration: t, ease: "linear" },
+      rotate: { delay, duration: t, ease: "linear" },
+    },
+  );
+
+  // impact
+  onLand?.();
+  animate(col.squash, { scaleY: [1, 0.978, 1.004, 1] }, { duration: 0.5, ease: "easeOut" });
+  col.gifts.slice(0, i).forEach((g, j) => {
+    const push = side * (2.5 - (i - 1 - j) * 0.6);
+    if (Math.abs(push) > 0.3) animate(g.body, { x: [0, push, -push * 0.3, 0] }, { duration: 0.6, delay: (i - 1 - j) * 0.04, ease: "easeOut" });
+  });
+  animate(node.body, { scaleY: [1, 0.93, 1.02, 1], scaleX: [1, 1.035, 0.995, 1] }, { duration: 0.32, ease: "easeOut" });
+  animate(node.body, { rotate: [landTilt, -side * 2.4, side * 1, -side * 0.35, 0] }, { duration: 1.0, ease: "easeInOut" });
+  // one small bounce (cardboard barely rebounds), then a tiny second tap
+  const h1 = 20 / k;
+  const t1 = 2 * Math.sqrt((2 * 20) / GRAVITY);
+  const t2 = t1 * 0.45;
+  const total = t1 + t2;
+  await animate(
+    node.body,
+    { y: [0, -h1, 0, -h1 * 0.2, 0] },
+    { duration: total, times: [0, t1 / 2 / total, t1 / total, (t1 + t2 / 2) / total, 1], ease: [riseEase, fallEase, riseEase, fallEase] },
   );
 }
 
+/** A new present for a donation: it drops onto the top of the stack. */
+async function drop(col: Column, onLand?: () => void) {
+  const i = col.gifts.length;
+  const node = addGift(col, -10_000);
+  const below = col.gifts[i - 1];
+  if (below) setVariant(below, "bow"); // keep its bow until the new one lands
+  await fallIn(col, node, 0, () => {
+    if (below) setVariant(below, "flat");
+    sparks(col, node);
+    onLand?.();
+  });
+  await sleep(650);
+}
+
+/** A donation too small for a whole new present: the top present settles a little deeper. */
 async function hop(col: Column) {
   const top = col.gifts[col.gifts.length - 1];
   if (!top) return;
-  await animate(top.body, { y: [0, -30, 0], rotate: [0, -2.5, 0] }, { duration: 0.5, ease: ["easeOut", "easeIn"] });
-  animate(col.squash, { scaleY: [1, 0.98, 1] }, { duration: 0.3 });
-  await animate(top.body, { scaleY: [1, 0.9, 1.03, 1], scaleX: [1, 1.06, 0.99, 1] }, { duration: 0.42, ease: "easeOut" });
+  await animate(top.body, { y: [0, -34, 0], rotate: [0, -3, 0] }, { y: { duration: 0.62, ease: [riseEase, fallEase] }, rotate: { duration: 0.62, ease: "easeInOut" } });
+  animate(col.squash, { scaleY: [1, 0.985, 1] }, { duration: 0.4 });
+  await animate(top.body, { scaleY: [1, 0.95, 1.01, 1], scaleX: [1, 1.025, 0.997, 1] }, { duration: 0.34, ease: "easeOut" });
 }
 
 async function lift(col: Column) {
@@ -426,12 +474,13 @@ function rescale(col: Column, k: number) {
 }
 
 /** Bring one stack to its new shape: lift, rescale, then drop new gifts. */
-async function restack(col: Column, n: number, k: number, grew: boolean) {
+async function restack(col: Column, n: number, k: number, grew: boolean, onLand?: () => void) {
   while (col.gifts.length > n) await lift(col);
   if (col.gifts.length < n) {
     await rescale(col, k);
-    while (col.gifts.length < n) await drop(col);
+    while (col.gifts.length < n) await drop(col, onLand);
   } else {
+    onLand?.();
     await Promise.all([rescale(col, k), grew ? hop(col) : Promise.resolve()]);
   }
 }
@@ -480,20 +529,37 @@ async function animateTo(prev: Totals, next: Totals) {
   fitCount(totalEl, Math.max(prevTotal, nextTotal), 230, 760);
   const step = Math.floor(nextTotal / MILESTONE_EVERY);
   const milestone = step > Math.floor(prevTotal / MILESTONE_EVERY) && step > 0;
-  tweenNumber(totalEl, prevTotal, nextTotal, 1.2).then(() => milestone && celebrate(step * MILESTONE_EVERY));
-  pop(totalEl, 1.06);
+  let totalStarted = false;
+  const startTotal = (duration: number) => {
+    if (totalStarted) return;
+    totalStarted = true;
+    tweenNumber(totalEl, prevTotal, nextTotal, duration).then(() => milestone && celebrate(step * MILESTONE_EVERY));
+    pop(totalEl, 1.06);
+  };
 
-  // grades with new donations, one after another so each drop can be seen
+  // grades with new donations, one after another so each drop can be seen;
+  // the numbers start counting when the first present lands
   for (const g of changed) {
     const col = columns[g];
     const { n, k } = L.stacks[g];
-    fitCount(col.count, Math.max(col.shown, next[g]));
-    tweenNumber(col.count, col.shown, next[g], clamp(0.5 + Math.abs(next[g] - col.shown) * 0.04, 0.6, 1.4));
-    pop(col.count);
+    const drops = Math.max(0, n - col.gifts.length);
+    const from = col.shown;
+    let landed = false;
+    fitCount(col.count, Math.max(from, next[g]));
     col.shown = next[g];
-    await restack(col, n, k, next[g] > prev[g]);
-    await sleep(220);
+    const onLand = () => {
+      if (landed) return;
+      landed = true;
+      const duration = clamp(drops * 1.9, 1.0, 6);
+      tweenNumber(col.count, from, next[g], duration);
+      pop(col.count);
+      startTotal(Math.max(duration, 1.4));
+    };
+    await restack(col, n, k, next[g] > prev[g], onLand);
+    onLand();
+    await sleep(500);
   }
+  startTotal(1.4);
   // other stacks only move when the shared scale changed
   await Promise.all(
     KEYS.filter((g) => !changed.includes(g)).map((g) => restack(columns[g], L.stacks[g].n, L.stacks[g].k, false)),
@@ -520,7 +586,7 @@ function show(t: Totals) {
         if (!started) {
           started = true;
           await readyImages();
-          entrance();
+          await entrance();
         }
       } else if (quiet()) {
         renderInstant(t);

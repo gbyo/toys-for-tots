@@ -62,13 +62,13 @@ async function open(browser, responses, { size = [1920, 1080], seed } = {}) {
   });
   if (seed) await ctx.addInitScript((s) => localStorage.setItem("nshs-toys-for-tots:v1", JSON.stringify(s)), seed);
   await page.goto(BASE + "?poll=2000");
-  await page.waitForTimeout(1800);
+  await page.waitForTimeout(5000);
   page.hits = () => i;
   return { page, ctx };
 }
 
 // polls run every 2–7 s with ?poll=2000; allow time for the drop animations too
-const nextPoll = (page) => page.waitForTimeout(13_000);
+const nextPoll = (page) => page.waitForTimeout(26_000);
 
 for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
   console.log(`\n${name}`);
